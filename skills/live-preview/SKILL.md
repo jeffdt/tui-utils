@@ -51,29 +51,26 @@ pane=$(tmux split-window -v -d -t "$TMUX_PANE" -l 4 -c "$preview_dir" -P -F '#{p
 
 **Plain CLI app** (e.g. teleport, bouncer, backlog): the app renders inside
 the pane, so give it real room. Split right at half width, unless that
-leaves under 80 columns for either side; then split below at half height
-instead. If neither fits, fall back to a new window:
+leaves under 80 columns for either side; then split below at half height,
+if that leaves at least 24 rows (enough for a list app to show its
+rows; raise it if this app needs more). If neither fits, fall back to a new window:
 `mux spawn --workspace caller --cwd "$preview_dir" --title <binary>-preview`,
 and use its printed tab id in place of `$pane` below.
 
 ```bash
 read w h < <(tmux display-message -p -t "$TMUX_PANE" '#{pane_width} #{pane_height}')
-if (( w / 2 >= 80 )); then
+if (( (w - 1) / 2 >= 80 )); then   # the border takes 1 col
   pane=$(tmux split-window -h -d -t "$TMUX_PANE" -l 50% -c "$preview_dir" -P -F '#{pane_id}')
-elif (( h / 2 >= 24 )); then
+elif (( (h - 1) / 2 >= 24 )); then
   pane=$(tmux split-window -v -d -t "$TMUX_PANE" -l 50% -c "$preview_dir" -P -F '#{pane_id}')
 fi
 ```
-
-The 24-row floor is the smallest height where a list app shows enough rows
-to judge the feature; raise it if this app needs more.
 
 ## 3. Load the command
 
 Send the command to the pane's shell, not as the pane's own command. When
 the app exits on a selection/quit keypress, the shell stays, so the pane
-survives and the user can press up and Enter to run it again. No
-`remain-on-exit` or `exec` tricks are needed.
+survives and the user can press up and Enter to run it again.
 
 **Popup app**: type the real popup command but do NOT press Enter, so the
 user only has to press Enter. Copy the `display-popup` flags from the
@@ -107,6 +104,6 @@ then try it right away without having to re-read the conversation.
 ## 5. Cleanup
 
 Once the user has reacted to the preview (approved it, asked for changes,
-or moved on), close the pane: `tmux kill-pane -t "$pane"` (or
-`mux close --tab "$tab"` for the new-window fallback), and
+or moved on), close the pane: `tmux kill-pane -t "$pane"` (this also closes the
+new-window fallback, since that window has only one pane), and
 `rm -rf "$preview_dir/.preview-config"` if you created it.
