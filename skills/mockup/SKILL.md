@@ -27,9 +27,8 @@ Two shapes exist across these TUI apps, and they use different dimensions:
   representative size, 100 columns x 30 rows, instead of a popup card.
 
 Determine which shape this app uses before mocking anything up: check how
-the real binary is launched (the `live-preview` skill's `mux spawn`
-invocation, the app's README "Usage" section, or how `main.rs` sizes its
-viewport). If genuinely ambiguous, ask rather than assume. Once known, reuse
+the real binary is launched (a `display-popup` bind in the app's README,
+its "Usage" section, or how `main.rs` sizes its viewport). If genuinely ambiguous, ask rather than assume. Once known, reuse
 that shape's dimensions for every mockup in this repo — don't re-derive it
 per task.
 
@@ -44,7 +43,8 @@ id=$(date +%H%M%S)
 
 Pick a topic: the GitHub issue number if this work is tied to one (e.g.
 `70`), else a short kebab-case description (e.g. `settings-rename`). Window
-titles are always `<topic>-mockup-<id>` (never spaces, ever).
+titles (new-window layout only) are always `<topic>-mockup-<id>` (never
+spaces, ever).
 
 ## 2. Pick a construction method
 
@@ -247,53 +247,96 @@ checking ratatui-path output.
   tables above (matches `ratatui::style::Color`'s named, non-RGB variants);
   never invent a color the real app couldn't produce.
 
+
 ## 6. Launching
 
-```bash
-tab=$(mux spawn --workspace caller --title "${topic}-mockup-${id}" --json | jq -r .tab)
-```
-
-Always prefix the actual render command with `clear &&` when sending it to
-the pane: not needed for the Python path (sequential `print()` never uses
-absolute cursor positioning), but required for the ratatui path, since
-`CrosstermBackend`'s diffing renderer emits absolute `MoveTo(x,y)` codes
-that would otherwise land on top of whatever the pane's shell prompt already
-printed:
-
-```bash
-mux send --tab "$tab" --cmd "clear && python3 /path/to/scratch_mockup.py"
-# or, for the ratatui path:
-mux send --tab "$tab" --cmd "clear && cargo run --example mockup --quiet"
-```
-
-**Comparing 2+ options**: spawn one window, then add a real tmux pane per
-extra option (never a separate window, never a virtualized text trick):
-
-```bash
-tmux split-window -h -t "$tab"   # left-right, if the window is wide enough
-tmux split-window -t "$tab"      # stacked top-bottom otherwise (tmux default)
-```
-
-For a fixed-width popup app, check whether the window is wide enough for a
-true left-right split first (`N` options need `N*84 + (N-1)` columns):
-
-```bash
-width=$(tmux display-message -p -t "$tab" '#{window_width}')
-```
+Mockups render in plain panes, even for popup apps. A mockup is for
+comparing how options look; replicating the real popup launch context is
+the `live-preview` skill's job.
 
 Write one script per option and label each variant inline in its own title
 row (e.g. `<app> -- BEFORE arrow` / `<app> -- AFTER arrow`, using this
-repo's actual app name) so the two panes are distinguishable at a glance
+repo's actual app name). Then the panes are distinguishable at a glance,
 without relying on pane position or memory of which command went where.
 
-`mux send --tab` only reaches a tab's *active* pane, so once split, target
-each pane directly. Grab their IDs first, then send each variant's command
-to its own pane:
+### Pick a layout: first that fits
+
+Measure each mockup's real size from its own output (`W` = the shape's
+width from section 5; `H=$(python3 variant_a.py | wc -l)`, the tallest
+variant's height if they differ). Then measure the agent's own pane,
+targeted by `$TMUX_PANE`:
 
 ```bash
+read w h < <(tmux display-message -p -t "$TMUX_PANE" '#{pane_width} #{pane_height}')
+room=$(( w - 80 - 1 ))   # keep 80 cols for the agent pane, 1 for the border
+```
+
+With `N` options, take the first layout that fits:
+
+1. **Side by side, next to the agent**: `N*W + (N-1) <= room`.
+2. **Stacked, next to the agent**: `W <= room` and `N*H + (N-1) <= h`.
+3. **New window**: anything else, including most fills-terminal mockups
+   with 2+ options (two stacked 100x30 cards need 61 rows).
+
+Never run a bare `tmux split-window` with no `-t`: the agent's Bash tool
+has no controlling tty, so tmux resolves "current window" against
+whichever window is active in the session, and the pane can land somewhere
+else. Always target `$TMUX_PANE` or a pane id you created. `-d` keeps
+focus on the agent pane, and `-P -F '#{pane_id}'` prints the new pane's id.
+
+Each split inserts its new pane right next to its target, so create the
+option panes in **reverse** order (last option first). Option A then ends
+up leftmost (side by side) or on top (stacked).
+
+**Side by side** (one split of the agent pane per option):
+
+```bash
+panes=()
+for v in variant_c variant_b variant_a; do
+  p=$(tmux split-window -h -d -t "$TMUX_PANE" -l "$W" -P -F '#{pane_id}')
+  tmux send-keys -t "$p" "clear && python3 /path/to/$v.py" Enter
+  panes+=("$p")
+done
+```
+
+**Stacked** (one column to the right of the agent, then split that column
+downward):
+
+```bash
+col=$(tmux split-window -h -d -t "$TMUX_PANE" -l "$W" -P -F '#{pane_id}')
+tmux send-keys -t "$col" "clear && python3 /path/to/variant_a.py" Enter
+panes=("$col")
+for v in variant_c variant_b; do
+  p=$(tmux split-window -v -d -t "$col" -l "$H" -P -F '#{pane_id}')
+  tmux send-keys -t "$p" "clear && python3 /path/to/$v.py" Enter
+  panes+=("$p")
+done
+```
+
+**New window**: spawn it, then split it per extra option (left-right when
+`N*W + (N-1)` fits the window width, else stacked):
+
+```bash
+tab=$(mux spawn --workspace caller --title "${topic}-mockup-${id}" --json | jq -r .tab)
+tmux split-window -h -t "$tab"   # left-right
+tmux split-window -t "$tab"      # stacked top-bottom (tmux default)
 tmux list-panes -t "$tab" -F '#{pane_id}'
+```
+
+### Render
+
+The split loops above already send each variant to its own pane; for the
+new-window layout, send each one by pane id. Always prefix the render
+command with `clear &&`. The Python path doesn't strictly need it
+(sequential `print()` never uses absolute cursor positioning), but the
+ratatui path does: `CrosstermBackend`'s diffing renderer emits absolute
+`MoveTo(x,y)` codes that would otherwise land on top of whatever the
+pane's shell prompt already printed.
+
+```bash
 tmux send-keys -t "%142" "clear && python3 /path/to/variant_a.py" Enter
-tmux send-keys -t "%143" "clear && python3 /path/to/variant_b.py" Enter
+# or, for the ratatui path:
+tmux send-keys -t "%142" "clear && cargo run --example mockup --quiet" Enter
 ```
 
 ## 7. Cleanup (mandatory, every time)
@@ -302,12 +345,13 @@ Once you've reacted to the mockup (approved it, asked for changes, or
 moved on), tear down unconditionally, not just on approval:
 
 ```bash
-mux close --tab "$tab"
-rm -f /path/to/scratch_mockup.py
+for p in "${panes[@]}"; do tmux kill-pane -t "$p"; done   # split layouts
+mux close --tab "$tab"                                    # new-window layout
+rm -f /path/to/variant_*.py
 rm -f examples/mockup.rs   # only if the ratatui path was used
 ```
 
-Deleting `examples/mockup.rs` isn't just tidiness: it sits under `cargo
+Deleting `examples/mockup.rs` isn't just tidiness. It sits under `cargo
 clippy --all-targets -- -D warnings` (or similar), part of your own local
-build/test loop. Leaving it around would break the *next*, unrelated `cargo
-clippy` run.
+build/test loop, so leaving it around would break the *next*, unrelated
+`cargo clippy` run.
