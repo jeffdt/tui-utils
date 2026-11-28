@@ -13,7 +13,13 @@ tag, wait for CI, and update the tap. Don't leave `main` ahead of the latest
 release.
 
 Shipped changes reach `main` via PR (see this repo's AGENTS.md/CLAUDE.md for
-its own PR conventions), and the version bump rides in that PR. Once it has
+its own PR conventions), and the version bump rides in that PR. Release
+notes are generated from the PRs merged since the last tag
+(`generate_release_notes` in `release.yml`), so write the PR title and body
+as release notes, and never ship by merging locally or pushing to `main`
+directly: that change still ships, but it silently goes missing from the
+release's "What's Changed" list. If a change merged without its bump, open
+a bump-only PR rather than pushing the bump straight to `main`. Once it has
 merged, cut the tag and update the tap. The tap is a separate repo,
 `jeffdt/homebrew-tap`; clone it if it isn't already checked out.
 `$CLAUDE_PLUGIN_ROOT/skills/cutting-a-release/release.sh` expects it at
