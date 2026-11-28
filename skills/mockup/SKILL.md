@@ -19,18 +19,21 @@ method, window naming, or dimension accuracy.
 
 Two shapes exist across these TUI apps, and they use different dimensions:
 
-- **Fixed-width popup card** (e.g. rolomux, boomerang): the real binary
-  launches into a tmux popup of a known fixed width. Mockups are an 84-col
-  card with a 2-cell blank margin (80-col drawn content).
-- **Fills the terminal** (e.g. backlog): the real binary has no fixed
+- **Fixed-width popup card**: the real binary launches into a tmux popup
+  of a known fixed width. Mockups are a card as wide as the popup's `-w`
+  (84 for every popup app today) with a 2-cell blank margin (80-col drawn
+  content).
+- **Fills the terminal**: the real binary has no fixed
   width, it fills whatever terminal/pane it's given. Mockups use a
   representative size, 100 columns x 30 rows, instead of a popup card.
 
-Determine which shape this app uses before mocking anything up: check how
-the real binary is launched (a `display-popup` bind in the app's README,
-its "Usage" section, or how `main.rs` sizes its viewport). If genuinely
-ambiguous, ask rather than assume. Once known, reuse that shape's dimensions for every mockup in this repo — don't re-derive it
-per task.
+The app declares its shape in `[package.metadata.tui-utils]` in its
+`Cargo.toml` (see this plugin's README): `launch = "popup"` is a popup
+card sized by `popup_flags`, and `launch = "pane"` (the default) fills the
+terminal. Read it with
+`cargo metadata --no-deps --format-version 1 | jq '.packages[0].metadata."tui-utils" // {}'`.
+If the key is missing and the shape is genuinely ambiguous, ask rather
+than assume.
 
 ## 1. Start: task ID and topic
 
